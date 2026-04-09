@@ -22,11 +22,12 @@ type Proxy struct {
 }
 
 type Filter struct {
-	Protocol string
-	Country  string
-	Address  string
-	Limit    int
-	Exclude  []string
+	Protocol       string
+	Country        string
+	ExcludeCountry string
+	Address        string
+	Limit          int
+	Exclude        []string
 }
 
 type Storage struct {

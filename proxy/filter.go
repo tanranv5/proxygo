@@ -14,10 +14,10 @@ const (
 )
 
 func requestFilter(r *http.Request) storage.Filter {
-	return storage.Filter{
-		Protocol: normalizeProtocol(r.Header.Get(headerProxyProtocol)),
-		Country:  requestCountry(r),
-	}
+	return storage.RuntimeFilter(
+		normalizeProtocol(r.Header.Get(headerProxyProtocol)),
+		requestCountry(r),
+	)
 }
 
 func requestCountry(r *http.Request) string {

@@ -8,9 +8,10 @@ import (
 )
 
 func (s *Server) apiStats(w http.ResponseWriter, r *http.Request) {
-	total, _ := s.storage.Count()
-	httpCount, _ := s.storage.CountByProtocol("http")
-	socks5Count, _ := s.storage.CountByProtocol("socks5")
+	filter := proxyFilter(r)
+	total, _ := s.storage.CountFiltered(filter)
+	httpCount, _ := s.storage.CountByProtocolFiltered("http", filter)
+	socks5Count, _ := s.storage.CountByProtocolFiltered("socks5", filter)
 	jsonOK(w, map[string]interface{}{
 		"total":  total,
 		"http":   httpCount,
@@ -93,8 +94,8 @@ func (s *Server) apiFetch(w http.ResponseWriter, r *http.Request) {
 }
 
 func proxyFilter(r *http.Request) storage.Filter {
-	return storage.Filter{
-		Protocol: normalizeProtocol(r.URL.Query().Get("protocol")),
-		Country:  requestCountry(r),
-	}
+	return storage.RuntimeFilter(
+		normalizeProtocol(r.URL.Query().Get("protocol")),
+		requestCountry(r),
+	)
 }

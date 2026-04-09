@@ -88,6 +88,8 @@ curl -x http://127.0.0.1:7777 \
   https://httpbin.org/ip
 ```
 
+默认会排除 `CN` 代理；只有显式指定 `X-Proxy-Country: CN` 时才会使用中国代理。
+
 也支持按协议进一步约束：
 
 ```bash
@@ -238,6 +240,8 @@ curl 'http://127.0.0.1:7778/api/proxy/addresses?key=tanran&count=20&format=txt'
 ```
 
 这里的 `key` 实际校验的是当前 WebUI 密码；如果你修改了 `WEBUI_PASSWORD`，这里也要传新的值。
+
+返回代理列表和运行时选上游时，默认都会排除 `CN` 代理；只有显式传 `country=CN` 时才会返回中国代理。
 
 当前实现会并发抓取多个代理源，然后做去重与验证。默认启用的来源包括：
 

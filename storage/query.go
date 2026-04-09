@@ -62,6 +62,15 @@ func (s *Storage) Addresses(filter Filter) ([]string, error) {
 	return addresses, rows.Err()
 }
 
+func (s *Storage) CountFiltered(filter Filter) (int, error) {
+	return countQuery(s.db, filter)
+}
+
+func (s *Storage) CountByProtocolFiltered(protocol string, filter Filter) (int, error) {
+	filter.Protocol = protocol
+	return countQuery(s.db, filter)
+}
+
 func buildListQuery(filter Filter) (string, []any) {
 	return buildProxyQuery(filter, "ORDER BY created_at DESC"+limitClause(filter.Limit))
 }
@@ -86,6 +95,12 @@ func buildProxyQuery(filter Filter, suffix string) (string, []any) {
 	return query, args
 }
 
+func buildCountQuery(filter Filter) (string, []any) {
+	clauses, args := buildWhereClauses(filter)
+	query := `SELECT COUNT(*) FROM proxies WHERE ` + strings.Join(clauses, " AND ")
+	return query, args
+}
+
 func buildWhereClauses(filter Filter) ([]string, []any) {
 	clauses := []string{"fail_count < ?"}
 	args := []any{availableFailCount}
@@ -98,6 +113,10 @@ func buildWhereClauses(filter Filter) ([]string, []any) {
 		clauses = append(clauses, "country = ?")
 		args = append(args, filter.Country)
 	}
+	if filter.ExcludeCountry != "" {
+		clauses = append(clauses, "country <> ?")
+		args = append(args, filter.ExcludeCountry)
+	}
 	if address := strings.TrimSpace(filter.Address); address != "" {
 		clauses = append(clauses, "address LIKE ?")
 		args = append(args, "%"+address+"%")
@@ -109,6 +128,13 @@ func buildWhereClauses(filter Filter) ([]string, []any) {
 		}
 	}
 	return clauses, args
+}
+
+func countQuery(db *sql.DB, filter Filter) (int, error) {
+	query, args := buildCountQuery(filter)
+	var count int
+	err := db.QueryRow(query, args...).Scan(&count)
+	return count, err
 }
 
 func limitClause(limit int) string {
