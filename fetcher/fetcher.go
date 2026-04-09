@@ -1,78 +1,58 @@
 package fetcher
 
 import (
-	"bufio"
 	"fmt"
-	"io"
 	"log"
 	"net/http"
-	"strings"
 	"time"
 
 	"proxy-pool/storage"
 )
 
-// 代理来源定义
-type Source struct {
-	URL      string
-	Protocol string // http 或 socks5
-}
+const clientTimeout = 30 * time.Second
 
-// 内置多个免费代理来源
-var defaultSources = []Source{
-	{"https://cdn.jsdelivr.net/gh/databay-labs/free-proxy-list/http.txt", "http"},
-	{"https://cdn.jsdelivr.net/gh/databay-labs/free-proxy-list/socks5.txt", "socks5"},
-	{"https://cdn.jsdelivr.net/gh/proxifly/free-proxy-list@main/proxies/all/data.txt", ""},
+type Request struct {
+	Country string
 }
 
 type Fetcher struct {
-	sources []Source
-	client  *http.Client
+	client *http.Client
 }
 
-func New(httpURL, socks5URL string) *Fetcher {
+func New() *Fetcher {
 	return &Fetcher{
-		sources: defaultSources,
-		client: &http.Client{
-			Timeout: 30 * time.Second,
-		},
+		client: &http.Client{Timeout: clientTimeout},
 	}
 }
 
-// Fetch 从所有来源并发抓取代理
-func (f *Fetcher) Fetch() ([]storage.Proxy, error) {
+func (f *Fetcher) Fetch(req Request) ([]storage.Proxy, error) {
+	country := normalizeCountry(req.Country)
+	sources := buildSources(country)
 	type result struct {
-		proxies []storage.Proxy
 		source  Source
+		proxies []storage.Proxy
 		err     error
 	}
 
-	ch := make(chan result, len(f.sources))
-	for _, src := range f.sources {
-		go func(s Source) {
-			proxies, err := f.fetchFromURL(s.URL, s.Protocol)
-			ch <- result{proxies: proxies, source: s, err: err}
-		}(src)
+	ch := make(chan result, len(sources))
+	for _, source := range sources {
+		go func(src Source) {
+			proxies, err := f.fetchFromSource(src)
+			ch <- result{source: src, proxies: proxies, err: err}
+		}(source)
 	}
 
-	var all []storage.Proxy
+	all := make([]storage.Proxy, 0)
 	seen := make(map[string]bool)
-	for range f.sources {
-		r := <-ch
-		if r.err != nil {
-			log.Printf("fetch %s error: %v", r.source.URL, r.err)
+	for range sources {
+		res := <-ch
+		if res.err != nil {
+			log.Printf("fetch %s error: %v", res.source.Name, res.err)
 			continue
 		}
-		// 去重
-		var deduped []storage.Proxy
-		for _, p := range r.proxies {
-			if !seen[p.Address] {
-				seen[p.Address] = true
-				deduped = append(deduped, p)
-			}
-		}
-		log.Printf("fetched %d %s proxies from %s", len(deduped), r.source.Protocol, r.source.URL)
-		all = append(all, deduped...)
+		proxies := dedupeProxies(filterByCountry(res.proxies, country), seen)
+		log.Printf("fetched %d proxies from %s", len(proxies), res.source.Name)
+		all = append(all, proxies...)
 	}
 
 	if len(all) == 0 {
@@ -82,47 +62,42 @@ func (f *Fetcher) Fetch() ([]storage.Proxy, error) {
 	return all, nil
 }
 
-func (f *Fetcher) fetchFromURL(url, protocol string) ([]storage.Proxy, error) {
-	resp, err := f.client.Get(url)
+func (f *Fetcher) fetchFromSource(source Source) ([]storage.Proxy, error) {
+	resp, err := f.client.Get(source.URL)
 	if err != nil {
-		return nil, fmt.Errorf("get %s: %w", url, err)
+		return nil, fmt.Errorf("get %s: %w", source.URL, err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("unexpected status %d from %s", resp.StatusCode, url)
+		return nil, fmt.Errorf("unexpected status %d from %s", resp.StatusCode, source.URL)
 	}
-
-	return parseProxyList(resp.Body, protocol)
+	return parseSource(resp.Body, source)
 }
 
-func parseProxyList(r io.Reader, protocol string) ([]storage.Proxy, error) {
-	var proxies []storage.Proxy
-	scanner := bufio.NewScanner(r)
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" || strings.HasPrefix(line, "#") {
+func dedupeProxies(proxies []storage.Proxy, seen map[string]bool) []storage.Proxy {
+	deduped := make([]storage.Proxy, 0, len(proxies))
+	for _, proxy := range proxies {
+		key := proxy.Protocol + "|" + proxy.Address
+		if seen[key] {
 			continue
 		}
-		addr := line
-		proto := protocol
-		// 支持 protocol://host:port 格式
-		if idx := strings.Index(line, "://"); idx != -1 {
-			proto = line[:idx]
-			addr = line[idx+3:]
-			// socks4 当 socks5 处理
-			if proto == "socks4" {
-				proto = "socks5"
-			}
-		}
-		parts := strings.Split(addr, ":")
-		if len(parts) != 2 {
-			continue
-		}
-		proxies = append(proxies, storage.Proxy{
-			Address:  addr,
-			Protocol: proto,
-		})
+		seen[key] = true
+		deduped = append(deduped, proxy)
 	}
-	return proxies, scanner.Err()
+	return deduped
+}
+
+func filterByCountry(proxies []storage.Proxy, country string) []storage.Proxy {
+	if country == "" {
+		return proxies
+	}
+
+	filtered := make([]storage.Proxy, 0, len(proxies))
+	for _, proxy := range proxies {
+		if proxy.Country == country {
+			filtered = append(filtered, proxy)
+		}
+	}
+	return filtered
 }

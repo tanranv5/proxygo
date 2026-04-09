@@ -3,7 +3,6 @@ package main
 import (
 	"log"
 	"os"
-	"sync"
 	"sync/atomic"
 	"time"
 
@@ -18,7 +17,6 @@ import (
 )
 
 var fetchRunning atomic.Bool
-var fetchMu sync.Mutex
 
 func main() {
 	// 初始化日志收集器
@@ -42,7 +40,7 @@ func main() {
 	defer store.Close()
 
 	// 初始化模块
-	fetch := fetcher.New(cfg.HTTPSourceURL, cfg.SOCKS5SourceURL)
+	fetch := fetcher.New()
 	check := checker.New(store, validator.New(cfg.ValidateConcurrency, cfg.ValidateTimeout, cfg.ValidateURL), cfg)
 	server := proxy.New(store, cfg)
 
@@ -50,9 +48,9 @@ func main() {
 	configChanged := make(chan struct{}, 1)
 
 	// 启动 WebUI
-	ui := webui.New(store, cfg, func() {
+	ui := webui.New(store, cfg, func(country string) {
 		go func() {
-			if err := fetchAndValidate(fetch, store); err != nil {
+			if err := fetchAndValidate(fetch, store, fetcher.Request{Country: country}); err != nil {
 				log.Printf("[webui] fetch error: %v", err)
 			}
 		}()
@@ -62,7 +60,7 @@ func main() {
 	// 后台启动：首次抓取验证
 	go func() {
 		log.Println("[main] fetching proxies on startup...")
-		if err := fetchAndValidate(fetch, store); err != nil {
+		if err := fetchAndValidate(fetch, store, fetcher.Request{}); err != nil {
 			log.Printf("[main] initial fetch error: %v", err)
 		}
 	}()
@@ -79,7 +77,7 @@ func main() {
 	}
 }
 
-func fetchAndValidate(fetch *fetcher.Fetcher, store *storage.Storage) error {
+func fetchAndValidate(fetch *fetcher.Fetcher, store *storage.Storage, req fetcher.Request) error {
 	// 防止并发执行
 	if !fetchRunning.CompareAndSwap(false, true) {
 		log.Println("[main] fetch already running, skipping")
@@ -87,7 +85,7 @@ func fetchAndValidate(fetch *fetcher.Fetcher, store *storage.Storage) error {
 	}
 	defer fetchRunning.Store(false)
 
-	proxies, err := fetch.Fetch()
+	proxies, err := fetch.Fetch(req)
 	if err != nil {
 		return err
 	}
@@ -108,8 +106,8 @@ func fetchAndValidate(fetch *fetcher.Fetcher, store *storage.Storage) error {
 				log.Printf("[main] first valid proxy: %s (%s) latency=%v", r.Proxy.Address, r.Proxy.Protocol, r.Latency)
 			}
 			valid++
-			if err := store.AddProxy(r.Proxy.Address, r.Proxy.Protocol); err != nil {
-				log.Printf("[main] addProxy error: %v", err)
+			if err := store.SaveProxy(r.Proxy); err != nil {
+				log.Printf("[main] saveProxy error: %v", err)
 			}
 			if valid%10 == 0 {
 				log.Printf("[main] progress: valid=%d checked=%d/%d", valid, total, len(proxies))
@@ -130,7 +128,7 @@ func startFetchLoop(fetch *fetcher.Fetcher, store *storage.Storage, configChange
 		select {
 		case <-ticker.C:
 			log.Println("[main] scheduled fetch started...")
-			if err := fetchAndValidate(fetch, store); err != nil {
+			if err := fetchAndValidate(fetch, store, fetcher.Request{}); err != nil {
 				log.Printf("[main] scheduled fetch error: %v", err)
 			}
 		case <-configChanged:

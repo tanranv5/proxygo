@@ -56,10 +56,6 @@ type Config struct {
 
 	// 定时健康检查间隔（分钟）
 	CheckInterval int
-
-	// 代理来源 URL
-	HTTPSourceURL   string
-	SOCKS5SourceURL string
 }
 
 var (
@@ -90,8 +86,6 @@ func DefaultConfig() *Config {
 		MaxRetry:            3,
 		FetchInterval:       30,
 		CheckInterval:       10,
-		HTTPSourceURL:       "https://cdn.jsdelivr.net/gh/databay-labs/free-proxy-list/http.txt",
-		SOCKS5SourceURL:     "https://cdn.jsdelivr.net/gh/databay-labs/free-proxy-list/socks5.txt",
 	}
 }
 

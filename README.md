@@ -80,6 +80,23 @@ export http_proxy=http://127.0.0.1:7777
 export https_proxy=http://127.0.0.1:7777
 ```
 
+如果希望本次请求优先走指定国家的上游代理，可以给代理请求增加头：
+
+```bash
+curl -x http://127.0.0.1:7777 \
+  --proxy-header 'X-Proxy-Country: US' \
+  https://httpbin.org/ip
+```
+
+也支持按协议进一步约束：
+
+```bash
+curl -x http://127.0.0.1:7777 \
+  --proxy-header 'X-Proxy-Country: JP' \
+  --proxy-header 'X-Proxy-Protocol: socks5' \
+  https://httpbin.org/ip
+```
+
 ## Docker
 
 ### 使用 Dockerfile
@@ -204,19 +221,39 @@ docker run -e WEBUI_PASSWORD=your-password ...
 | `GET/POST` | `/login` | 登录页面 / 提交登录 |
 | `GET` | `/logout` | 退出登录 |
 | `GET` | `/api/stats` | 代理统计信息 |
-| `GET` | `/api/proxies?protocol=http` | 查询代理列表，可按协议筛选 |
+| `GET` | `/api/proxies?protocol=http&country=US` | 查询代理列表，可按协议、国家筛选 |
+| `GET` | `/api/proxy/addresses?address=1.2.3&count=20&format=txt` | 获取可用代理地址列表，支持地址过滤、数量限制、`json/txt` 返回；也可带 `key` 直连 |
+| `GET` | `/api/proxy/random?protocol=http&country=US` | 获取一个匹配条件的代理 |
 | `POST` | `/api/proxy/delete` | 删除指定代理 |
-| `POST` | `/api/fetch` | 手动触发一次抓取 |
+| `POST` | `/api/fetch?country=US` | 手动触发一次抓取，可指定国家 |
 | `GET` | `/api/logs` | 获取最近 200 条日志 |
 | `GET/POST` | `/api/config` | 读取/保存运行参数 |
 
 ## 代理抓取与校验逻辑
 
-当前实现会并发抓取内置代理源，然后做去重与验证：
+如果只想直接拉可用地址列表，不走登录会话，可以请求：
 
-- HTTP 源：`https://cdn.jsdelivr.net/gh/databay-labs/free-proxy-list/http.txt`
-- SOCKS5 源：`https://cdn.jsdelivr.net/gh/databay-labs/free-proxy-list/socks5.txt`
-- 混合源：`https://cdn.jsdelivr.net/gh/proxifly/free-proxy-list@main/proxies/all/data.txt`
+```bash
+curl 'http://127.0.0.1:7778/api/proxy/addresses?key=tanran&count=20&format=txt'
+```
+
+这里的 `key` 实际校验的是当前 WebUI 密码；如果你修改了 `WEBUI_PASSWORD`，这里也要传新的值。
+
+当前实现会并发抓取多个代理源，然后做去重与验证。默认启用的来源包括：
+
+- `https://github.com/CharlesPikachu/freeproxy`
+- `https://github.com/proxifly/free-proxy-list`
+- `https://github.com/iplocate/free-proxy-list`
+- `https://github.com/TheSpeedX/PROXY-List`
+- `https://github.com/Thordata/awesome-free-proxy-list`
+
+抓取器同时支持纯文本列表和 JSON 列表，并会记录代理的 `country` 与 `source` 元数据。
+
+当通过 `country` 参数触发抓取时，会优先使用可提供国家信息的源，并补充 `iplocate` 的国家专属列表，例如：
+
+```bash
+curl -X POST 'http://127.0.0.1:7778/api/fetch?country=US'
+```
 
 验证规则：
 
@@ -232,7 +269,6 @@ docker run -e WEBUI_PASSWORD=your-password ...
 
 ## 当前实现限制
 
-- `config.Config` 中虽然定义了 `HTTPSourceURL` 和 `SOCKS5SourceURL`，但抓取器当前实际使用的是 `fetcher/defaultSources` 内置来源
 - `config.json` 目前只持久化 4 个字段，不包含端口、密码哈希、验证 URL 等配置
 - WebUI 登录密码不能在线修改
 - 代理请求失败时，运行逻辑倾向于直接删除上游代理，`MaxFailCount` 目前没有完整参与主流程

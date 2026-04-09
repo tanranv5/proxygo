@@ -39,7 +39,16 @@ func validSession(r *http.Request) bool {
 	return ok && time.Now().Before(expiry)
 }
 
-type FetchTrigger func()
+func validAccessKey(r *http.Request, passwordHash string) bool {
+	key := r.URL.Query().Get("key")
+	if key == "" {
+		return false
+	}
+	hash := fmt.Sprintf("%x", sha256.Sum256([]byte(key)))
+	return hash == passwordHash
+}
+
+type FetchTrigger func(string)
 
 type Server struct {
 	storage       *storage.Storage
@@ -59,6 +68,8 @@ func (s *Server) Start() {
 	mux.HandleFunc("/logout", s.handleLogout)
 	mux.HandleFunc("/api/stats", s.authMiddleware(s.apiStats))
 	mux.HandleFunc("/api/proxies", s.authMiddleware(s.apiProxies))
+	mux.HandleFunc("/api/proxy/addresses", s.apiKeyOrSessionMiddleware(s.apiProxyAddresses))
+	mux.HandleFunc("/api/proxy/random", s.authMiddleware(s.apiRandomProxy))
 	mux.HandleFunc("/api/proxy/delete", s.authMiddleware(s.apiDeleteProxy))
 	mux.HandleFunc("/api/fetch", s.authMiddleware(s.apiFetch))
 	mux.HandleFunc("/api/logs", s.authMiddleware(s.apiLogs))
@@ -75,14 +86,20 @@ func (s *Server) Start() {
 func (s *Server) authMiddleware(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !validSession(r) {
-			if len(r.URL.Path) >= 4 && r.URL.Path[:4] == "/api" {
-				jsonError(w, "unauthorized", http.StatusUnauthorized)
-				return
-			}
-			http.Redirect(w, r, "/login", http.StatusFound)
+			handleUnauthorized(w, r)
 			return
 		}
 		next(w, r)
+	}
+}
+
+func (s *Server) apiKeyOrSessionMiddleware(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if validSession(r) || validAccessKey(r, s.cfg.WebUIPasswordHash) {
+			next(w, r)
+			return
+		}
+		handleUnauthorized(w, r)
 	}
 }
 
@@ -129,57 +146,12 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/login", http.StatusFound)
 }
 
-func (s *Server) apiStats(w http.ResponseWriter, r *http.Request) {
-	total, _ := s.storage.Count()
-	httpCount, _ := s.storage.CountByProtocol("http")
-	socks5Count, _ := s.storage.CountByProtocol("socks5")
-	jsonOK(w, map[string]interface{}{
-		"total":  total,
-		"http":   httpCount,
-		"socks5": socks5Count,
-		"port":   s.cfg.ProxyPort,
-	})
-}
-
-func (s *Server) apiProxies(w http.ResponseWriter, r *http.Request) {
-	protocol := r.URL.Query().Get("protocol")
-	var proxies []storage.Proxy
-	var err error
-	if protocol != "" {
-		proxies, err = s.storage.GetByProtocol(protocol)
-	} else {
-		proxies, err = s.storage.GetAll()
-	}
-	if err != nil {
-		jsonError(w, err.Error(), http.StatusInternalServerError)
+func handleUnauthorized(w http.ResponseWriter, r *http.Request) {
+	if len(r.URL.Path) >= 4 && r.URL.Path[:4] == "/api" {
+		jsonError(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
-	jsonOK(w, proxies)
-}
-
-func (s *Server) apiDeleteProxy(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		jsonError(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	var req struct {
-		Address string `json:"address"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Address == "" {
-		jsonError(w, "invalid request", http.StatusBadRequest)
-		return
-	}
-	s.storage.Delete(req.Address)
-	jsonOK(w, map[string]string{"status": "deleted"})
-}
-
-func (s *Server) apiFetch(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		jsonError(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	go s.fetchTrigger()
-	jsonOK(w, map[string]string{"status": "fetch started"})
+	http.Redirect(w, r, "/login", http.StatusFound)
 }
 
 func (s *Server) apiLogs(w http.ResponseWriter, r *http.Request) {
@@ -191,10 +163,10 @@ func (s *Server) apiConfig(w http.ResponseWriter, r *http.Request) {
 	cfg := config.Get()
 	if r.Method == http.MethodGet {
 		jsonOK(w, map[string]interface{}{
-			"fetch_interval":        cfg.FetchInterval,
-			"check_interval":        cfg.CheckInterval,
-			"validate_concurrency":  cfg.ValidateConcurrency,
-			"validate_timeout":      cfg.ValidateTimeout,
+			"fetch_interval":       cfg.FetchInterval,
+			"check_interval":       cfg.CheckInterval,
+			"validate_concurrency": cfg.ValidateConcurrency,
+			"validate_timeout":     cfg.ValidateTimeout,
 		})
 		return
 	}
@@ -228,15 +200,4 @@ func (s *Server) apiConfig(w http.ResponseWriter, r *http.Request) {
 	log.Printf("[config] updated: fetch=%dm check=%dm concurrency=%d timeout=%ds",
 		req.FetchInterval, req.CheckInterval, req.ValidateConcurrency, req.ValidateTimeout)
 	jsonOK(w, map[string]string{"status": "saved"})
-}
-
-func jsonOK(w http.ResponseWriter, data interface{}) {
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(data)
-}
-
-func jsonError(w http.ResponseWriter, msg string, code int) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(code)
-	json.NewEncoder(w).Encode(map[string]string{"error": msg})
 }

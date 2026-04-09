@@ -31,7 +31,7 @@ func (c *Checker) Start() {
 func (c *Checker) run() {
 	log.Println("[checker] start health check...")
 
-	proxies, err := c.storage.GetAll()
+	proxies, err := c.storage.List(storage.Filter{})
 	if err != nil {
 		log.Printf("[checker] get proxies error: %v", err)
 		return
@@ -54,7 +54,7 @@ func (c *Checker) run() {
 			valid++
 		} else {
 			invalid++
-			if err := c.storage.Delete(r.Proxy.Address); err != nil {
+			if err := c.storage.DeleteProxy(r.Proxy); err != nil {
 				log.Printf("[checker] delete error: %v", err)
 			}
 		}
