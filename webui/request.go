@@ -46,3 +46,22 @@ func requestFormat(r *http.Request) string {
 	}
 	return format
 }
+
+func requestPinnedAddress(r *http.Request) string {
+	return strings.TrimSpace(r.URL.Query().Get("address"))
+}
+
+func requestPinnedIP(r *http.Request) string {
+	ip := strings.TrimSpace(r.URL.Query().Get("ip"))
+	if ip != "" {
+		return ip
+	}
+	address := requestPinnedAddress(r)
+	if address == "" {
+		return ""
+	}
+	if idx := strings.Index(address, ":"); idx > 0 {
+		return address[:idx]
+	}
+	return address
+}

@@ -54,6 +54,8 @@ tr:hover td{background:#1a2744}
 .empty{padding:40px;text-align:center;color:#475569;font-size:14px}
 .refresh-info{font-size:12px;color:#475569}
 .proxy-port{font-size:13px;color:#64748b}
+.filter-select{padding:7px 10px;background:#0f172a;border:1px solid #334155;border-radius:6px;color:#e2e8f0;font-size:13px;min-width:110px}
+.filter-label{font-size:12px;color:#94a3b8}
 .pagination{display:flex;align-items:center;gap:6px;padding:12px 20px;border-top:1px solid #1e293b;flex-wrap:wrap}
 .page-btn{padding:4px 10px;border-radius:6px;font-size:13px;cursor:pointer;border:1px solid #334155;background:#0f172a;color:#94a3b8;transition:all 0.2s}
 .page-btn:hover:not(:disabled){border-color:#6366f1;color:#f1f5f9}
@@ -116,8 +118,34 @@ const dashboardHTMLBody = `
           <button class="tab" onclick="switchTab('http')" id="tab-http">HTTP</button>
           <button class="tab" onclick="switchTab('socks5')" id="tab-socks5">SOCKS5</button>
         </div>
+        <span class="filter-label">列表国家</span>
+        <select id="country-filter" class="filter-select" onchange="changeCountry()">
+          <option value="">默认排除CN</option>
+          <option value="US">US</option>
+          <option value="JP">JP</option>
+          <option value="HK">HK</option>
+          <option value="TW">TW</option>
+          <option value="SG">SG</option>
+          <option value="DE">DE</option>
+          <option value="GB">GB</option>
+          <option value="FR">FR</option>
+          <option value="CN">CN</option>
+        </select>
       </div>
       <div style="display:flex;gap:8px;align-items:center">
+        <span class="filter-label">抓取地区</span>
+        <select id="fetch-country" class="filter-select" onchange="changeFetchCountry()">
+          <option value="">全部地区</option>
+          <option value="US">US</option>
+          <option value="JP">JP</option>
+          <option value="HK">HK</option>
+          <option value="TW">TW</option>
+          <option value="SG">SG</option>
+          <option value="DE">DE</option>
+          <option value="GB">GB</option>
+          <option value="FR">FR</option>
+          <option value="CN">CN</option>
+        </select>
         <span class="refresh-info" id="proxy-count"></span>
         <button class="btn btn-primary" id="fetch-btn" onclick="triggerFetch()">立即抓取</button>
       </div>
@@ -138,6 +166,8 @@ const dashboardHTMLJS = `
 <script>
 const PAGE_SIZE = 50;
 var currentProtocol = '';
+var currentCountry = '';
+var fetchCountry = '';
 var allProxies = [];
 var currentPage = 1;
 
@@ -148,7 +178,7 @@ async function api(path, opts) {
 }
 
 async function loadStats() {
-  var d = await api('/api/stats');
+  var d = await api('/api/stats?country=' + encodeURIComponent(currentCountry));
   if (!d) return;
   document.getElementById('stat-total').textContent = d.total;
   document.getElementById('stat-http').textContent = d.http;
@@ -166,7 +196,7 @@ function switchTab(protocol) {
 }
 
 async function loadProxies() {
-  var d = await api('/api/proxies?protocol=' + currentProtocol);
+  var d = await api('/api/proxies?protocol=' + encodeURIComponent(currentProtocol) + '&country=' + encodeURIComponent(currentCountry));
   if (!d) return;
   allProxies = Array.isArray(d) ? d : [];
   document.getElementById('proxy-count').textContent = allProxies.length + ' 个';
@@ -184,12 +214,16 @@ function renderPage() {
     document.getElementById('pagination').innerHTML = '';
     return;
   }
-  var html = '<table><thead><tr><th>地址</th><th>协议</th><th>添加时间</th><th>操作</th></tr></thead><tbody>';
+  var html = '<table><thead><tr><th>地址</th><th>国家</th><th>协议</th><th>来源</th><th>添加时间</th><th>操作</th></tr></thead><tbody>';
   page.forEach(function(p) {
     var badge = p.Protocol === 'http' ? 'badge-http' : 'badge-socks5';
     var t = new Date(p.CreatedAt).toLocaleString('zh-CN');
+    var country = p.Country || '-';
+    var source = p.Source || '-';
     html += '<tr><td style="font-family:monospace">' + p.Address + '</td>' +
+      '<td>' + country + '</td>' +
       '<td><span class="badge ' + badge + '">' + p.Protocol + '</span></td>' +
+      '<td>' + source + '</td>' +
       '<td>' + t + '</td>' +
       '<td><button class="btn btn-danger" onclick="deleteProxy(\'' + p.Address + '\')">删除</button></td></tr>';
   });
@@ -224,13 +258,24 @@ async function triggerFetch() {
   var btn = document.getElementById('fetch-btn');
   btn.disabled = true;
   btn.textContent = '抓取中...';
-  await api('/api/fetch', {method:'POST'});
+  await api('/api/fetch?country=' + encodeURIComponent(fetchCountry), {method:'POST'});
   setTimeout(function() {
     btn.disabled = false;
     btn.textContent = '立即抓取';
     loadStats();
     loadProxies();
   }, 3000);
+}
+
+function changeCountry() {
+  currentCountry = document.getElementById('country-filter').value;
+  currentPage = 1;
+  loadStats();
+  loadProxies();
+}
+
+function changeFetchCountry() {
+  fetchCountry = document.getElementById('fetch-country').value;
 }
 
 async function loadLogs() {

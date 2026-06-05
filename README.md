@@ -88,7 +88,37 @@ curl -x http://127.0.0.1:7777 \
   https://httpbin.org/ip
 ```
 
+这里要注意，控制代理选择的头必须使用 `--proxy-header` 传给本地代理；如果用普通 `-H`，这个头会发给目标网站，而不是发给代理。
+
 默认会排除 `CN` 代理；只有显式指定 `X-Proxy-Country: CN` 时才会使用中国代理。
+
+如果希望优先使用某个固定代理地址，可以显式指定完整 `host:port`：
+
+```bash
+curl -x http://127.0.0.1:7777 \
+  --proxy-header 'X-Proxy-Address: 72.56.96.98:1080' \
+  https://httpbin.org/ip
+```
+
+也支持只固定某个 IP，由程序在当前池子里优先选择这个 IP 对应的代理：
+
+```bash
+curl -x http://127.0.0.1:7777 \
+  --proxy-header 'X-Proxy-IP: 72.56.96.98' \
+  https://httpbin.org/ip
+```
+
+如果指定的固定地址或 IP 当前不可用，程序会自动回退到其他可用代理，而不是直接失败。
+
+默认情况下，代理服务会尽量复用同一个客户端上一次成功使用的上游代理，以减少出口 IP 频繁变化。
+
+如果你明确希望本次请求跳过粘性复用、直接随机选择代理，可以传：
+
+```bash
+curl -x http://127.0.0.1:7777 \
+  --proxy-header 'X-Proxy-Random: 1' \
+  https://httpbin.org/ip
+```
 
 也支持按协议进一步约束：
 
@@ -187,9 +217,11 @@ docker compose up -d --build
 
 - 登录鉴权
 - 展示代理总数、HTTP 数量、SOCKS5 数量
-- 按协议筛选代理
+- 按协议、国家筛选代理
+- 列表国家筛选与抓取地区选择分离
+- 代理列表展示地址、国家、协议、来源、添加时间
 - 删除单个代理
-- 手动触发抓取
+- 手动触发指定地区抓取
 - 查看最近日志
 - 在线修改抓取/校验参数
 
@@ -225,7 +257,7 @@ docker run -e WEBUI_PASSWORD=your-password ...
 | `GET` | `/api/stats` | 代理统计信息 |
 | `GET` | `/api/proxies?protocol=http&country=US` | 查询代理列表，可按协议、国家筛选 |
 | `GET` | `/api/proxy/addresses?address=1.2.3&count=20&format=txt` | 获取可用代理地址列表，支持地址过滤、数量限制、`json/txt` 返回；也可带 `key` 直连 |
-| `GET` | `/api/proxy/random?protocol=http&country=US` | 获取一个匹配条件的代理 |
+| `GET` | `/api/proxy/random?protocol=http&country=US&ip=1.2.3.4` | 获取一个匹配条件的代理，也支持优先指定地址或 IP |
 | `POST` | `/api/proxy/delete` | 删除指定代理 |
 | `POST` | `/api/fetch?country=US` | 手动触发一次抓取，可指定国家 |
 | `GET` | `/api/logs` | 获取最近 200 条日志 |
@@ -242,6 +274,17 @@ curl 'http://127.0.0.1:7778/api/proxy/addresses?key=tanran&count=20&format=txt'
 这里的 `key` 实际校验的是当前 WebUI 密码；如果你修改了 `WEBUI_PASSWORD`，这里也要传新的值。
 
 返回代理列表和运行时选上游时，默认都会排除 `CN` 代理；只有显式传 `country=CN` 时才会返回中国代理。
+
+如果想通过管理接口拿指定地址或指定 IP 对应的代理，也可以这样请求：
+
+```bash
+curl 'http://127.0.0.1:7778/api/proxy/random?key=tanran&address=72.56.96.98:1080'
+curl 'http://127.0.0.1:7778/api/proxy/random?key=tanran&ip=72.56.96.98'
+```
+
+其中 `address` 会优先精确匹配 `host:port`，`ip` 会优先匹配该 IP 下的代理；如果当前指定目标不可用，运行时请求会自动回退到其他可用代理。
+
+如果不显式指定 `address` 或 `ip`，运行时默认会优先复用当前客户端上一次成功的代理；只有传 `X-Proxy-Random: 1` 时才会强制随机。
 
 当前实现会并发抓取多个代理源，然后做去重与验证。默认启用的来源包括：
 

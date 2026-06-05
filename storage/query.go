@@ -105,6 +105,15 @@ func buildWhereClauses(filter Filter) ([]string, []any) {
 	clauses := []string{"fail_count < ?"}
 	args := []any{availableFailCount}
 
+	if address := strings.TrimSpace(filter.PinnedAddress); address != "" {
+		clauses = append(clauses, "address = ?")
+		args = append(args, address)
+	}
+	if host := strings.TrimSpace(filter.PinnedHost); host != "" {
+		clauses = append(clauses, "substr(address, 1, instr(address, ':') - 1) = ?")
+		args = append(args, host)
+	}
+
 	if filter.Protocol != "" {
 		clauses = append(clauses, "protocol = ?")
 		args = append(args, filter.Protocol)

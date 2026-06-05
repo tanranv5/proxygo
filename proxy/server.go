@@ -17,10 +17,11 @@ import (
 type Server struct {
 	storage *storage.Storage
 	cfg     *config.Config
+	sticky  *stickyStore
 }
 
 func New(s *storage.Storage, cfg *config.Config) *Server {
-	return &Server{storage: s, cfg: cfg}
+	return &Server{storage: s, cfg: cfg, sticky: newStickyStore()}
 }
 
 func (s *Server) Start() error {
@@ -38,34 +39,84 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleHTTP(w http.ResponseWriter, r *http.Request) {
 	filter := requestFilter(r)
+	stickyKey := clientKey(r.RemoteAddr)
 	for attempt := 0; attempt <= s.cfg.MaxRetry; attempt++ {
-		proxy, err := s.storage.Random(filter)
+		proxy, err := s.nextProxy(r, &filter)
 		if err != nil {
 			http.Error(w, "no available proxy", http.StatusServiceUnavailable)
 			return
 		}
 		filter.Exclude = append(filter.Exclude, proxy.Address)
 		if s.forwardHTTP(w, r, proxy) {
+			s.sticky.set(stickyKey, *proxy)
 			return
 		}
+		s.sticky.delete(stickyKey)
+		clearPinnedProxy(&filter)
 	}
 	http.Error(w, "all proxies failed", http.StatusBadGateway)
 }
 
 func (s *Server) handleTunnel(w http.ResponseWriter, r *http.Request) {
 	filter := requestFilter(r)
+	stickyKey := clientKey(r.RemoteAddr)
 	for attempt := 0; attempt <= s.cfg.MaxRetry; attempt++ {
-		proxy, err := s.storage.Random(filter)
+		proxy, err := s.nextProxy(r, &filter)
 		if err != nil {
 			http.Error(w, "no available proxy", http.StatusServiceUnavailable)
 			return
 		}
 		filter.Exclude = append(filter.Exclude, proxy.Address)
 		if s.openTunnel(w, r, proxy) {
+			s.sticky.set(stickyKey, *proxy)
 			return
 		}
+		s.sticky.delete(stickyKey)
+		clearPinnedProxy(&filter)
 	}
 	http.Error(w, "all proxies failed", http.StatusBadGateway)
+}
+
+func (s *Server) nextProxy(r *http.Request, filter *storage.Filter) (*storage.Proxy, error) {
+	if !requestRandom(r) && !hasPinnedProxy(*filter) {
+		if proxy, ok := s.stickyProxy(clientKey(r.RemoteAddr), *filter); ok {
+			return proxy, nil
+		}
+	}
+
+	proxy, err := s.storage.Random(*filter)
+	if err == nil {
+		return proxy, nil
+	}
+	if !hasPinnedProxy(*filter) {
+		return nil, err
+	}
+	clearPinnedProxy(filter)
+	return s.storage.Random(*filter)
+}
+
+func (s *Server) stickyProxy(key string, filter storage.Filter) (*storage.Proxy, bool) {
+	entry, ok := s.sticky.get(key)
+	if !ok {
+		return nil, false
+	}
+	filter.PinnedAddress = entry.address
+	filter.Protocol = entry.protocol
+	proxy, err := s.storage.Random(filter)
+	if err != nil {
+		s.sticky.delete(key)
+		return nil, false
+	}
+	return proxy, true
+}
+
+func hasPinnedProxy(filter storage.Filter) bool {
+	return filter.PinnedAddress != "" || filter.PinnedHost != ""
+}
+
+func clearPinnedProxy(filter *storage.Filter) {
+	filter.PinnedAddress = ""
+	filter.PinnedHost = ""
 }
 
 func (s *Server) forwardHTTP(w http.ResponseWriter, r *http.Request, upstream *storage.Proxy) bool {

@@ -25,6 +25,8 @@ type Filter struct {
 	Protocol       string
 	Country        string
 	ExcludeCountry string
+	PinnedAddress  string
+	PinnedHost     string
 	Address        string
 	Limit          int
 	Exclude        []string

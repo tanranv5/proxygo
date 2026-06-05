@@ -36,7 +36,7 @@ func (s *Server) apiProxyAddresses(w http.ResponseWriter, r *http.Request) {
 	}
 
 	filter := proxyFilter(r)
-	filter.Address = r.URL.Query().Get("address")
+	filter.Address = requestPinnedAddress(r)
 	filter.Limit = requestCount(r)
 
 	addresses, err := s.storage.Addresses(filter)
@@ -94,8 +94,11 @@ func (s *Server) apiFetch(w http.ResponseWriter, r *http.Request) {
 }
 
 func proxyFilter(r *http.Request) storage.Filter {
-	return storage.RuntimeFilter(
+	filter := storage.RuntimeFilter(
 		normalizeProtocol(r.URL.Query().Get("protocol")),
 		requestCountry(r),
 	)
+	filter.PinnedAddress = requestPinnedAddress(r)
+	filter.PinnedHost = requestPinnedIP(r)
+	return filter
 }
